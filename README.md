@@ -39,6 +39,8 @@ ha-bosch-ir/
 
 ZHA has no built-in support for the ZG-IR01, and its firmware has a bug that stops sending from working with the standard quirk. This custom quirk fixes both.
 
+The quirk builds on ZHA's internal TS1201 code, so it's tied to the zha-quirks version. This version needs **Home Assistant 2026.11 or later** (zha-quirks 2.4.1+). If you update Home Assistant and the quirk stops working, check for a newer copy here.
+
 1. Copy `custom_zha_quirks/hobeian_zg_ir01.py` to `/config/custom_zha_quirks/` on your Home Assistant.
 2. Add this to `configuration.yaml`, unless you already have a custom quirks path:
    ```yaml
@@ -142,7 +144,8 @@ data:
 |---|---|
 | The blaster's clusters show as plain "Cluster" | The quirk isn't applied. Check `custom_quirks_path`, restart fully, and re-pair the blaster if needed. |
 | *Bosch IR* doesn't appear under Add integration | The files aren't in `/config/custom_components/bosch_ir/`, or Home Assistant hasn't been restarted since. |
-| A learned or generated code doesn't do anything | Turn on debug logging (below). If you see `Ignoring IR frame 0x02 for unknown seq 0`, the blaster is using the standard quirk rather than this one. Otherwise check the line of sight to the AC's receiver. |
+| Every change fails after 60 s with a `TimeoutError`, and the log shows `AttributeError: 'HobeianZGIR01' object has no attribute 'ir_msg_to_send'` | You're running the pre-2026.11 version of the quirk. Copy the current `hobeian_zg_ir01.py` to `/config/custom_zha_quirks/` and restart fully. |
+| A learned or generated code doesn't do anything, or the log shows `IR code was not confirmed` | Turn on debug logging (below). If you see a message about no pending message (or an unknown seq) for seq 0, the blaster is using the standard quirk rather than this one. Otherwise check the line of sight to the AC's receiver. |
 | The AC beeps, but the wrong mode or temperature is shown | Your AC may use a variant of the protocol. Capture a few codes and run `verify_captures.py`. |
 
 Debug logging:

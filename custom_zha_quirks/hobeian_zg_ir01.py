@@ -3,6 +3,9 @@
 Reuses the Zosung IR clusters from the upstream TS1201 quirk
 (zhaquirks.tuya.ts1201), adds a signature for this model, and works around
 the firmware always requesting IR send chunks with seq=0.
+
+Updated for zha-quirks 2.4.x (HA 2026.11), where the outgoing message lives in
+the transmit cluster's `pending_send` instead of the device's `ir_msg_to_send`.
 """
 
 from zigpy.profiles import zha
@@ -33,19 +36,25 @@ class HobeianIRTransmit(ZosungIRTransmit):
     """ZG-IR01 transmit cluster.
 
     This firmware does not echo the sequence number it was given: it always
-    requests chunks of the outgoing IR message with seq=0. Map such requests
-    to the most recently queued message so the upstream logic can serve it.
+    requests chunks of the outgoing IR message (frame 0x02), and confirms it
+    (frame 0x04), with seq=0. Re-key the in-flight send to the seq the device
+    uses so the upstream logic can serve and confirm it.
     """
 
     def handle_cluster_request(self, hdr, args, *, dst_addressing=None):
         """Handle a cluster request."""
-        pending = self.endpoint.device.ir_msg_to_send
-        if hdr.command_id == self.ServerCommandDefs.receive_ir_frame_02.id and (
-            args.seq == 0 or args.seq not in pending
+        pending = self.pending_send
+        if (
+            pending is not None
+            and hdr.command_id
+            in (
+                self.ServerCommandDefs.receive_ir_frame_02.id,
+                self.ServerCommandDefs.receive_ir_frame_04.id,
+            )
+            and args.seq != pending.seq
         ):
-            latest = next((s for s in reversed(pending) if s != args.seq), None)
-            if latest is not None:
-                pending[args.seq] = pending[latest]
+            # Same message and futures, just under the device's seq.
+            self.pending_send = pending._replace(seq=args.seq)
         return super().handle_cluster_request(
             hdr, args, dst_addressing=dst_addressing
         )
