@@ -1,18 +1,25 @@
 """Generate IR codes for the Bosch Climate 3200i (Midea / Coolix protocol).
 
-Output is the base64 "key_code" format the ZG-IR01 blaster learns and sends
-(Broadlink-style pulse ticks of 1/32768 s), so codes can be sent with
-zha.issue_zigbee_cluster_command on cluster 0xE004, command 2.
+Output is the base64 "key_code" a Zosung IR blaster learns and sends, so
+codes can be sent with zha.issue_zigbee_cluster_command on cluster 0xE004,
+command 2. Two formats are supported:
+  broadlink  ZG-IR01: Broadlink-style pulse ticks of 1/32768 s
+  tuya       TS1201 / ZS06 family: Tuya-compressed little-endian µs timings
 
 Usage:
   python3 bosch_coolix.py off
   python3 bosch_coolix.py cool 22 auto
   python3 bosch_coolix.py heat 21 40      # fan as a %, or low/medium/high
+  python3 bosch_coolix.py --tuya heat 21  # TS1201-format code
   python3 bosch_coolix.py --table      # every mode/temp/fan as YAML
 """
 
 import base64
 import sys
+
+FORMAT_BROADLINK = "broadlink"
+FORMAT_TUYA = "tuya"
+TICK_US = 1_000_000 / 32768
 
 # Pulse timings in ticks (1 tick = 1/32768 s), taken from the learned codes.
 HDR_MARK, HDR_SPACE = 138, 137  # ~4.2 ms each
@@ -105,13 +112,7 @@ def pulses_for(frames: list[bytes]) -> list[int]:
     return ticks
 
 
-def encode(mode: str, temp: int | None = None, fan="auto") -> str:
-    """Return the base64 key_code for the ZG-IR01."""
-    frame = coolix_frame(*state_bytes(mode, temp, fan))
-    frames = [frame, frame]
-    if mode != "off":
-        frames.append(extended_frame(fan, mode))
-    ticks = pulses_for(frames)
+def broadlink_code(ticks: list[int]) -> str:
     body = bytearray()
     for t in ticks:
         body += bytes([t]) if t < 256 else bytes([0, t >> 8, t & 0xFF])
@@ -119,16 +120,56 @@ def encode(mode: str, temp: int | None = None, fan="auto") -> str:
     return base64.b64encode(packet).decode()
 
 
+def tuya_code(ticks: list[int]) -> str:
+    """Tuya format, using only literal blocks (compression is optional)."""
+    raw = b"".join(round(t * TICK_US).to_bytes(2, "little") for t in ticks)
+    out = bytearray()
+    for i in range(0, len(raw), 32):
+        chunk = raw[i:i + 32]
+        out += bytes([len(chunk) - 1]) + chunk
+    return base64.b64encode(out).decode()
+
+
+def tuya_timings(data: bytes) -> list[int]:
+    """Decompress a Tuya code into µs timings."""
+    out, i = bytearray(), 0
+    while i < len(data):
+        h = data[i]; i += 1
+        length, dist = h >> 5, h & 0x1F
+        if length == 0:
+            out += data[i:i + dist + 1]; i += dist + 1
+            continue
+        if length == 7:
+            length += data[i]; i += 1
+        dist = (dist << 8 | data[i]) + 1; i += 1
+        for _ in range(length + 2):
+            out.append(out[-dist])
+    return [int.from_bytes(out[k:k + 2], "little") for k in range(0, len(out) - 1, 2)]
+
+
+def encode(mode: str, temp: int | None = None, fan="auto", fmt: str = FORMAT_BROADLINK) -> str:
+    """Return the base64 key_code in the blaster's format."""
+    frame = coolix_frame(*state_bytes(mode, temp, fan))
+    frames = [frame, frame]
+    if mode != "off":
+        frames.append(extended_frame(fan, mode))
+    ticks = pulses_for(frames)
+    return tuya_code(ticks) if fmt == FORMAT_TUYA else broadlink_code(ticks)
+
+
 def decode_frames(b64: str) -> list[str]:
-    """Decode a key_code back to hex frames (for checking)."""
+    """Decode a key_code of either format back to hex frames (for checking)."""
     d = base64.b64decode(b64)
-    n = int.from_bytes(d[2:4], "little")
-    p, i, ticks = d[4:n], 0, []
-    while i < len(p):
-        v = p[i]; i += 1
-        if v == 0:
-            v = int.from_bytes(p[i:i + 2], "big"); i += 2
-        ticks.append(v)
+    if d[0] == 0x26:  # Broadlink; a Tuya stream can't start with a back-reference
+        n = int.from_bytes(d[2:4], "little")
+        p, i, ticks = d[4:n], 0, []
+        while i < len(p):
+            v = p[i]; i += 1
+            if v == 0:
+                v = int.from_bytes(p[i:i + 2], "big"); i += 2
+            ticks.append(v)
+    else:
+        ticks = [round(us / TICK_US) for us in tuya_timings(d)]
     frames, cur = [], None
     for j in range(0, len(ticks) - 1, 2):
         m, s = ticks[j], ticks[j + 1]
@@ -159,6 +200,9 @@ def table() -> str:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    fmt = FORMAT_BROADLINK
+    if args[:1] == ["--tuya"]:
+        fmt, args = FORMAT_TUYA, args[1:]
     if args == ["--table"]:
         sys.stdout.write(table())
     elif args:
@@ -166,6 +210,6 @@ if __name__ == "__main__":
         temp = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
         fan = args[2] if len(args) > 2 else (args[1] if len(args) > 1 and not args[1].isdigit() else "auto")
         fan = int(fan) if str(fan).isdigit() else fan
-        print(encode(mode, temp, fan))
+        print(encode(mode, temp, fan, fmt))
     else:
         print(__doc__)

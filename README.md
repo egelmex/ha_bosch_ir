@@ -30,7 +30,7 @@ ha-bosch-ir/
 ## Requirements
 
 - Home Assistant **2024.11 or newer**, using **ZHA** for Zigbee. Zigbee2MQTT isn't supported.
-- A **Tuya/Zosung-protocol Zigbee IR blaster** with line of sight to the AC's indoor unit. Tested with the **HOBEIAN ZG-IR01**. The TS1201 family (Tuya ZS06, Moes UFO-R11 and similar) uses the same IR clusters and should work. Those already have a quirk built into ZHA, so you can skip step 1.
+- A **Tuya/Zosung-protocol Zigbee IR blaster** with line of sight to the AC's indoor unit. Tested with the **HOBEIAN ZG-IR01** and the **Tuya TS1201** (ZS06). Other TS1201-family blasters, such as the Moes UFO-R11, use the same IR clusters and should work too. Those already have a quirk built into ZHA, so you can skip step 1. The two kinds of blaster take codes in different formats; the integration picks the right one from the blaster's model.
 - An AC that uses the **Midea/Coolix** IR protocol. Tested on a Bosch Climate 3200i. Other Bosch Climate models, Midea, and Midea-built brands probably work too, but haven't been tested. Use `tools/verify_captures.py` to check yours (see [Checking a different AC](#checking-a-different-ac)).
 
 ## Installation
@@ -107,8 +107,11 @@ To send a code without the integration, for example from a script or while testi
 ```bash
 python3 tools/bosch_coolix.py heat 23 60      # mode, °C, fan % (or auto/low/medium/high)
 python3 tools/bosch_coolix.py off
+python3 tools/bosch_coolix.py --tuya heat 23  # TS1201-family format
 python3 tools/bosch_coolix.py --table         # every combination as YAML
 ```
+
+A TS1201-family blaster doesn't transmit while it's in learn mode. If sends do nothing after learning, send `IRLearn` with `on_off: false` first.
 
 Then send it through ZHA:
 
@@ -127,7 +130,7 @@ data:
 
 ## How it works
 
-1. **Encoding.** `coolix.py` builds the IR frames for the requested state (see [`docs/protocol.md`](docs/protocol.md)), converts them to pulse timings, and packs them into the blaster's base64 `key_code` format.
+1. **Encoding.** `coolix.py` builds the IR frames for the requested state (see [`docs/protocol.md`](docs/protocol.md)), converts them to pulse timings, and packs them into the blaster's base64 `key_code` format: Broadlink-style ticks for the ZG-IR01, or Tuya's compressed microsecond timings for TS1201-family blasters.
 2. **Sending.** The entity calls `zha.issue_zigbee_cluster_command` on the blaster's IR Control cluster. The quirk then transfers the code to the blaster in chunks, and the blaster transmits it.
 3. **One command at a time.** The ZG-IR01 firmware can only track one outgoing message, so the entity sends one command at a time with a short gap between them.
 

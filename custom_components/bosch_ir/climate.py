@@ -26,6 +26,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -41,13 +42,24 @@ from .const import (
     DEFAULT_FAN_SPEEDS,
     DOMAIN,
 )
-from .coolix import TEMP_CODES, encode
+from .coolix import FORMAT_BROADLINK, FORMAT_TUYA, TEMP_CODES, encode
 
 _LOGGER = logging.getLogger(__name__)
 
 IR_CONTROL_CLUSTER = 0xE004  # Zosung IR Control
 IR_SEND_COMMAND = 2
 SEND_GAP_SECONDS = 1.5
+# Blasters whose firmware takes Broadlink-style codes; the rest of the
+# Zosung family (TS1201, ZS06, UFO-R11) take Tuya-compressed codes.
+BROADLINK_MODELS = {"ZG-IR01"}
+
+
+def code_format(hass: HomeAssistant, ieee: str) -> str:
+    """Pick the IR code format from the blaster's model."""
+    device = dr.async_get(hass).async_get_device(identifiers={("zha", ieee)})
+    if device is None or device.model in BROADLINK_MODELS:
+        return FORMAT_BROADLINK
+    return FORMAT_TUYA
 
 # Home Assistant mode -> Coolix mode. Midea's "auto" picks heat or cool
 # itself, which is HA's HEAT_COOL.
@@ -111,6 +123,7 @@ class BoschIRClimate(ClimateEntity, RestoreEntity):
         self._attr_fan_mode = FAN_AUTO
         self._last_on_mode = HVACMode.HEAT
         self._send_lock = asyncio.Lock()
+        self._code_format = code_format(hass, self._ieee)
 
     # ----------------------------------------------------------------- setup
 
@@ -206,12 +219,13 @@ class BoschIRClimate(ClimateEntity, RestoreEntity):
 
     async def _async_send_state(self) -> None:
         if self._attr_hvac_mode == HVACMode.OFF:
-            code = encode("off")
+            code = encode("off", fmt=self._code_format)
         else:
             code = encode(
                 HVAC_TO_COOLIX[self._attr_hvac_mode],
                 self._attr_target_temperature,
                 self._fan_setting(),
+                self._code_format,
             )
         # One send at a time: the blaster's firmware can only track the most
         # recent outgoing message.
