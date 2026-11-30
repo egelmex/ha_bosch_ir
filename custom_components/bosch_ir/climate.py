@@ -123,7 +123,6 @@ class BoschIRClimate(ClimateEntity, RestoreEntity):
         self._attr_fan_mode = FAN_AUTO
         self._last_on_mode = HVACMode.HEAT
         self._send_lock = asyncio.Lock()
-        self._code_format = code_format(hass, self._ieee)
 
     # ----------------------------------------------------------------- setup
 
@@ -218,14 +217,17 @@ class BoschIRClimate(ClimateEntity, RestoreEntity):
         return int(self._attr_fan_mode.rstrip("%"))
 
     async def _async_send_state(self) -> None:
+        # Looked up per send, not at setup: the blaster may not be in the
+        # device registry yet when the entity is created at startup.
+        fmt = code_format(self.hass, self._ieee)
         if self._attr_hvac_mode == HVACMode.OFF:
-            code = encode("off", fmt=self._code_format)
+            code = encode("off", fmt=fmt)
         else:
             code = encode(
                 HVAC_TO_COOLIX[self._attr_hvac_mode],
                 self._attr_target_temperature,
                 self._fan_setting(),
-                self._code_format,
+                fmt,
             )
         # One send at a time: the blaster's firmware can only track the most
         # recent outgoing message.
